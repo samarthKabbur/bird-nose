@@ -28,7 +28,7 @@ docker compose -f containers/compose.yaml -f containers/compose.nvidia.yaml up -
 docker compose -f containers/compose.yaml down               # stop everything
 ```
 
-`ros2` commands in the `sim`, `nav2`, `algorithm`, `rviz`, and `telemetry` services need the workspace built first: run `colcon build --symlink-install` in the `dev` shell.
+`ros2` commands in the `sim`, `nav2`, `algorithm`, `stimulus`, `rviz`, and `telemetry` services need the workspace built first: run `colcon build --symlink-install` in the `dev` shell.
 
 ## Services
 
@@ -37,7 +37,8 @@ docker compose -f containers/compose.yaml down               # stop everything
 | `dev` | default | `sleep infinity` | Interactive shell; the only service built by `tools/dev.sh` |
 | `sim` | `sim` | `ros2 launch bird_nose_bringup sim.launch.py` | Gazebo window needs a display |
 | `nav2` | `sim` | `ros2 launch bird_nose_bringup nav2.launch.py` | Waits for `sim` to be healthy; reads the shared setup folder |
-| `algorithm` | `sim` | `ros2 launch bird_nose_algorithms algorithms.launch.py` | Waits for `sim` to be healthy; heartbeat node for now |
+| `algorithm` | `sim` | `ros2 launch bird_nose_algorithms algorithms.launch.py` | Bearing-fusion estimator and Nav2 move planner |
+| `stimulus` | `sim` | `ros2 launch bird_nose_stimulus stimulus.launch.py` | Waits for `sim` to be healthy; publishes noisy bearings and inserts the visible nest |
 | `rviz` | `sim`, `operator` | `ros2 launch bird_nose_bringup rviz.launch.py` | Needs a display; waits for `sim` when started together |
 | `telemetry` | `telemetry`, `operator` | `ros2 launch bird_nose_telemetry telemetry.launch.py` | Foxglove Bridge on `127.0.0.1:8765` |
 

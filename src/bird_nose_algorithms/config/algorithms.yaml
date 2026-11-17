@@ -1,0 +1,22 @@
+bearing_fusion:
+  ros__parameters:
+    window_size: 8
+    min_listens: 4
+    spread_tol: 0.75
+    bearing_topic: /bird_nose/bearing
+    estimate_topic: /bird_nose/estimate
+    estimate_marker_topic: /bird_nose/estimate_marker
+    ellipse_marker_topic: /bird_nose/estimate_ellipse
+
+move_planner:
+  ros__parameters:
+    max_step: 15.0
+    min_step: 1.0
+    gain: 0.6
+    lateral: 2.0
+    movement_min: -10.0
+    movement_max: 130.0
+    action_name: /Nuvo_7100VTC_Series/navigate_to_pose
+    goal_frame: map
+    bearing_topic: /bird_nose/bearing
+    estimate_topic: /bird_nose/estimate

@@ -117,6 +117,16 @@ services:
         condition: service_healthy
     command: ["ros2", "launch", "bird_nose_algorithms", "algorithms.launch.py"]
 
+  # Synthetic sound source and visible nest for algorithm development.
+  stimulus:
+    <<: *ros-common
+    container_name: bird-nose-stimulus
+    profiles: ["sim"]
+    depends_on:
+      sim:
+        condition: service_healthy
+    command: ["ros2", "launch", "bird_nose_stimulus", "stimulus.launch.py"]
+
   # Engineering visualization (Ubuntu desktop only).
   rviz:
     <<: *ros-common

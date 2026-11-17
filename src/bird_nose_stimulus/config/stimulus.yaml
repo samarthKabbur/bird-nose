@@ -1,0 +1,12 @@
+bearing_stimulus:
+  ros__parameters:
+    nest_x: 85.0
+    nest_y: 90.0
+    noise_std_deg: 2.5
+    random_seed: 45
+    linear_stop_threshold_mps: 0.05
+    angular_stop_threshold_rps: 0.05
+    stop_dwell_s: 0.5
+    map_frame: map
+    odom_topic: /Nuvo_7100VTC_Series/platform/odom/filtered
+    use_sim_time: true

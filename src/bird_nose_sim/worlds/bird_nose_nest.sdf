@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<!-- Static marker for the simulated source at the configured map location. -->
+<sdf version="1.9">
+  <model name="bird_nose_fake_nest">
+    <static>true</static>
+    <link name="nest">
+      <visual name="nest_body">
+        <pose>0 0 0.35 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.3</radius>
+            <length>0.7</length>
+          </cylinder>
+        </geometry>
+        <material>
+          <ambient>0.85 0.15 0.1 1</ambient>
+          <diffuse>0.85 0.15 0.1 1</diffuse>
+        </material>
+      </visual>
+      <visual name="nest_top">
+        <pose>0 0 0.76 0 0 0</pose>
+        <geometry>
+          <sphere>
+            <radius>0.2</radius>
+          </sphere>
+        </geometry>
+        <material>
+          <ambient>0.95 0.65 0.1 1</ambient>
+          <diffuse>0.95 0.65 0.1 1</diffuse>
+        </material>
+      </visual>
+      <collision name="nest_collision">
+        <pose>0 0 0.35 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.3</radius>
+            <length>0.7</length>
+          </cylinder>
+        </geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>
