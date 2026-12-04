@@ -10,7 +10,8 @@
 #   SEED=7 tools/ci/run_scenario.sh                 # override the scenario's seed
 #
 # The launch log goes to data/reports/scenario_logs/<UTC time>_<scenario>.log,
-# the recording to data/bags/, and the report to data/reports/<recording>/.
+# the recording to data/bags/<run>/, the WAV samples to data/samples/<run>/,
+# and the report to data/reports/<run>/.
 # Exit status is evaluate_run's: 0 pass, 1 fail, 2 could not evaluate.
 #
 # Safety: refuses to run on ROS domain 0, with discovery wider than
@@ -70,6 +71,21 @@ ros2 launch bird_nose_bringup scenario.launch.py "${launch_args[@]}" > "$launch_
 launch_status=$?
 set -e
 grep -E 'Scenario ending|Scenario [a-z_]+ \(seed' "$launch_log" || true
+
+# Gazebo's server can outlive the launch: when it has not stopped 5 s after
+# SIGINT, launch sends SIGTERM to the `gz sim` Ruby wrapper, and the server
+# the wrapper started keeps running. This script refused to start while any
+# Gazebo was running, so whatever is left now is this run's; stop it so the
+# next run can start.
+if pgrep -f 'gz sim' > /dev/null; then
+  log "stopping the Gazebo server this run left running"
+  pkill -INT -f 'gz sim' || true
+  for _ in $(seq 20); do
+    pgrep -f 'gz sim' > /dev/null || break
+    sleep 0.5
+  done
+  pkill -KILL -f 'gz sim' 2>/dev/null || true
+fi
 if (( launch_status != 0 )); then
   log "ros2 launch exited with status $launch_status; last lines of the log:"
   tail -n 30 "$launch_log"
@@ -96,6 +112,11 @@ set -e
 # loops that ran late. Added to the report so a lucky pass under load shows.
 stale="$(grep -c 'Ignoring the received message' "$launch_log" || true)"
 late="$(grep -c 'Control loop missed its desired rate' "$launch_log" || true)"
+# sim_mic_array logs how long each 100 ms chunk took to make; prefer its
+# whole-run summary, else the last 30 s summary.
+chunk_time="$( { grep -o 'chunk generation time (whole run.*' "$launch_log" \
+                 || grep -o 'chunk generation time (last 30 s.*' "$launch_log" \
+                 || echo 'not logged'; } | tail -n 1)"
 report="$WS/data/reports/$(basename "$bag")/report.md"
 if [[ -f "$report" ]]; then
   {
@@ -104,7 +125,9 @@ if [[ -f "$report" ]]; then
     echo
     echo "- Drive commands rejected by the wheel controller as stale: $stale"
     echo "- Nav2 control loops that missed 20 Hz: $late"
+    echo "- sim_mic_array $chunk_time"
   } >> "$report"
 fi
 log "drive commands rejected as stale: $stale; late Nav2 control loops: $late"
+log "sim_mic_array $chunk_time"
 exit "$status"

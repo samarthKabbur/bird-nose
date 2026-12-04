@@ -12,8 +12,9 @@
 # rows needs 3D obstacle sensing first; see the living doc's Phase 4 open
 # questions.
 #
-# There are no birds yet; the stop time is shortened from the memo's 30 s
-# to keep the run quick.
+# There are no birds, so each stop's WAV file holds only microphone
+# self-noise; that still proves the recording plumbing (step 4.2). The stop
+# time is shortened from the memo's 30 s to keep the run quick.
 
 format: 1
 name: orchard_nav_survey
@@ -24,9 +25,10 @@ seed: 1
 survey:
   waypoints: [[0.0, -8.8], [24.4, -8.8]]  # world frame, metres
   stop_every_ft: 20
-  record_s: 10                            # time at each stop, simulation seconds
+  record_s: 10                            # seconds of audio recorded at each stop
 birds: []
 timeout_s: 900                            # wall-clock limit for the whole run
 checks:
   stops_reached: all
   max_nav_failures: 0
+  samples_recorded: all
