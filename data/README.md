@@ -11,8 +11,9 @@ Local storage for run outputs: recordings, logs, and reports. The folder structu
 | `bags/` | ROS 2 recordings in MCAP format (`.mcap`) |
 | `logs/` | Run logs worth keeping briefly |
 | `reports/` | Scenario and regression reports (Phase 4) |
+| `samples/` | WAV files from survey stops, one folder per run (`<run>/stop_01.wav`, ...), written by the `bird_nose_audio` recorder |
 
-Each folder contains only a `.gitkeep` placeholder in Git. `.gitignore` excludes everything else in `data/`, plus any `.mcap`, `.db3`, or `.bag` file anywhere in the repository.
+Each folder contains only a `.gitkeep` placeholder in Git. `.gitignore` excludes everything else in `data/`, plus any `.mcap`, `.db3`, `.bag`, or `.wav` file anywhere in the repository. Audio of any kind, including clips for simulated birds (`data/clips/`, from step 4.3), is never committed.
 
 ## Usage
 
@@ -31,3 +32,4 @@ Long-term storage and retention for large recordings is still an open decision i
 ## See also
 
 - [bird_nose_telemetry](../src/bird_nose_telemetry/README.md): MCAP support and Foxglove for reviewing recordings
+- [bird_nose_audio](../src/bird_nose_audio/README.md): the recorder that writes `samples/`

@@ -24,6 +24,7 @@ data/**
 *.mcap
 *.db3
 *.bag
+*.wav
 
 # --- Simulator and tool state ---
 .gz/

@@ -86,7 +86,7 @@ bird-nose/
 │   ├── dev.sh              one-command development environment
 │   ├── ci/                 scripts CI runs (docs check, simulation smoke test)
 │   └── robot/              robot container scripts (wired up in Phase 5)
-├── data/                   bags, logs, reports (contents never committed)
+├── data/                   bags, samples, logs, reports (contents never committed)
 ├── docs/                   architecture diagrams, CI, glossary
 └── dependencies.repos      extra source repositories for vcs import
 ```
@@ -109,14 +109,15 @@ Every module has a README with the same sections: Purpose, Contents, Usage, Inte
 | `src/bird_nose_navigation` | Nav2 parameters, maps, behavior trees | [README](src/bird_nose_navigation/README.md) |
 | `src/bird_nose_sim` | Gazebo worlds and scenario assets | [README](src/bird_nose_sim/README.md) |
 | `src/bird_nose_interfaces` | Bird Nose messages and actions (the contract between packages) | [README](src/bird_nose_interfaces/README.md) |
-| `src/bird_nose_survey` | Survey behaviour: drive a route, stop every 20 ft | [README](src/bird_nose_survey/README.md) |
+| `src/bird_nose_survey` | Survey behaviour: drive a route, stop every 20 ft, ask for a sample at each stop | [README](src/bird_nose_survey/README.md) |
+| `src/bird_nose_audio` | Simulated microphone array (`sim_mic_array`) and the recorder that writes one WAV file per stop | [README](src/bird_nose_audio/README.md) |
 | `src/bird_nose_evaluation` | Scenario files and run evaluation (metrics, pass or fail) | [README](src/bird_nose_evaluation/README.md) |
 | `src/bird_nose_algorithms` | Placeholder heartbeat node, removed as Phase 4 nodes replace it | [README](src/bird_nose_algorithms/README.md) |
 | `src/bird_nose_telemetry` | Foxglove Bridge and MCAP recording | [README](src/bird_nose_telemetry/README.md) |
 | `tools/` | Host scripts: `dev.sh`, `setup_env.sh` | [README](tools/README.md) |
 | `tools/ci/` | Scripts CI runs: docs check and simulation smoke test | [README](tools/ci/README.md) |
 | `tools/robot/` | Robot container scripts, wired up in Phase 5 | [README](tools/robot/README.md) |
-| `data/` | Local recordings, logs, and reports | [README](data/README.md) |
+| `data/` | Local recordings, WAV samples, logs, and reports | [README](data/README.md) |
 | `docs/` | Architecture diagrams, CI, and glossary | [architecture](docs/architecture.md), [CI](docs/ci.md), [glossary](docs/glossary.md) |
 
 ## Robot configuration

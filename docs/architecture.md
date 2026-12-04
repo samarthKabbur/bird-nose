@@ -84,6 +84,38 @@ flowchart LR
 
 The simulator and the robot read the same file, so they publish the same topic names under the same namespace (`/Nuvo_7100VTC_Series`). Code written against the simulation runs against the robot unchanged. The file is copied in both cases because Clearpath's generators write their output next to it.
 
+## The survey pipeline in simulation
+
+How one scenario run flows, as of Phase 4 step 4.2. Dashed parts arrive in later steps.
+
+```mermaid
+flowchart LR
+    gz["Gazebo<br/>orchard world"]
+    nav2["Nav2 + SLAM"]
+    survey["survey"]
+    mic["sim_mic_array"]
+    rec["recorder"]
+    wav[("data/samples/&lt;run&gt;/<br/>stop_01.wav ...")]
+    bag[("data/bags/&lt;run&gt;/<br/>MCAP")]
+    eval["evaluate_run"]
+    det["detector (4.3)"]
+    doa["doa + localizer (4.4)"]
+    gz -->|"ground-truth pose<br/>(gz-transport)"| mic
+    mic -->|"bird_nose/audio<br/>AudioChunk, 100 ms"| rec
+    survey -->|"NavigateToPose"| nav2
+    survey -->|"RecordSample"| rec
+    rec --> wav
+    rec -->|"bird_nose/samples"| bag
+    survey -->|"bird_nose/survey_events"| bag
+    mic -->|"bird_nose/sim/ground_truth_pose"| bag
+    bag --> eval
+    wav --> eval
+    wav -.-> det
+    det -.-> doa
+```
+
+On the robot (Phase 5), a capture driver for the 16SoundsUSB board replaces `sim_mic_array` and publishes the same `AudioChunk` messages; everything to its right stays the same. Each package's README describes its part: [bird_nose_audio](../src/bird_nose_audio/README.md), [bird_nose_survey](../src/bird_nose_survey/README.md), [bird_nose_evaluation](../src/bird_nose_evaluation/README.md).
+
 ## Where things live
 
 The repository map, with a link to every module's README, is in the [top-level README](../README.md#repository-map). New terms are defined in the [glossary](glossary.md).
