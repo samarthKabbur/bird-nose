@@ -1,5 +1,7 @@
-"""Tests for judging a run's survey events against a scenario."""
-from bird_nose_evaluation.evaluate_run import evaluate, overall, write_report
+"""Tests for judging a run's survey events and samples against a scenario."""
+import wave
+
+from bird_nose_evaluation.evaluate_run import evaluate, inspect_wav, overall, write_report
 import pytest
 
 SCENARIO = {
@@ -72,3 +74,83 @@ def test_report_files_are_written(tmp_path):
     assert text.startswith('# Scenario demo: FAIL')
     assert (tmp_path / 'metrics.json').is_file()
     assert (tmp_path / 'report.md').read_text() == text
+
+
+SAMPLES_SCENARIO = dict(SCENARIO, checks={'stops_reached': 'all', 'samples_recorded': 'all'})
+
+
+def wav_file(folder, stop, seconds=1.0, channels=8, rate=48000):
+    """Write a silent 16-bit WAV for one stop and return its path."""
+    path = folder / f'stop_{stop + 1:02d}.wav'
+    with wave.open(str(path), 'wb') as f:
+        f.setnchannels(channels)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes(bytes(2 * channels * int(seconds * rate)))
+    return str(path)
+
+
+def sample(stop, path, channels=8, rate=48000):
+    """Return one Sample as read from a recording."""
+    return {'stop_index': stop, 'time_s': 0.0, 'duration_s': 1.0, 'wav_path': path,
+            'sample_rate': rate, 'channels': channels, 'robot_xy': [0.0, 0.0]}
+
+
+def survey_events():
+    return [event('started'), event('arrived', 0), event('recorded', 0), event('arrived', 1),
+            event('recorded', 1), event('finished')]
+
+
+def test_samples_recorded_passes_with_a_good_wav_per_stop(tmp_path):
+    """Both reached stops have a WAV with the right channels, rate, and length."""
+    samples = [inspect_wav(sample(i, wav_file(tmp_path, i))) for i in (0, 1)]
+    metrics, checks = evaluate(survey_events(), SAMPLES_SCENARIO, samples)
+    assert metrics['samples_recorded'] == 2
+    assert [r['problems'] for r in metrics['samples']] == [[], []]
+    assert overall(checks)
+    text = write_report(str(tmp_path / 'report'), SAMPLES_SCENARIO, '/bags/run', metrics, checks)
+    assert 'Samples recorded: 2 of 2 stops reached' in text
+    assert '| 2 | 1.0 | 8 | 48000 |' in text
+
+
+def test_samples_recorded_fails_on_missing_short_or_wrong_files(tmp_path):
+    """A missing WAV, a short one, or one with fewer channels does not count."""
+    short = wav_file(tmp_path, 1, seconds=0.8)
+    samples = [inspect_wav(sample(0, str(tmp_path / 'gone.wav'))), inspect_wav(sample(1, short))]
+    metrics, checks = evaluate(survey_events(), SAMPLES_SCENARIO, samples)
+    assert metrics['samples_recorded'] == 0
+    assert 'WAV file not found' in metrics['samples'][0]['problems'][0]
+    assert '0.80 s long; expected 1 s' in metrics['samples'][1]['problems'][0]
+    assert [c['passed'] for c in checks if c['name'] == 'samples_recorded'] == [False]
+
+    fewer = [inspect_wav(sample(0, wav_file(tmp_path, 0, channels=4), channels=8))]
+    metrics, _ = evaluate(survey_events(), SAMPLES_SCENARIO, fewer)
+    assert '4 channels' in metrics['samples'][0]['problems'][0]
+
+
+def test_samples_recorded_as_a_number(tmp_path):
+    """samples_recorded: 1 passes with one good sample out of two stops."""
+    scenario = dict(SCENARIO, checks={'samples_recorded': 1})
+    samples = [inspect_wav(sample(0, wav_file(tmp_path, 0)))]
+    _, checks = evaluate(survey_events(), scenario, samples)
+    assert overall(checks)
+
+
+def test_failed_recording_is_not_a_navigation_failure(tmp_path):
+    """A stop that was reached but failed to record counts against samples, not Nav2."""
+    events = [event('started'), event('arrived', 0), event('failed', 0, detail='recording '
+                                                                               'failed: ABORTED'),
+              event('arrived', 1), event('recorded', 1), event('finished')]
+    samples = [inspect_wav(sample(1, wav_file(tmp_path, 1)))]
+    metrics, checks = evaluate(events, SAMPLES_SCENARIO, samples)
+    assert metrics['nav_failures'] == 0
+    assert metrics['recording_failures'] == ['stop 1: recording failed: ABORTED']
+    failed = {c['name'] for c in checks if c['passed'] is False}
+    assert failed == {'samples_recorded'}
+
+
+def test_wav_is_found_in_the_runs_samples_folder(tmp_path):
+    """A recording copied elsewhere still finds its WAV files by name."""
+    path = wav_file(tmp_path, 0)
+    moved = inspect_wav(sample(0, '/elsewhere/data/samples/run/stop_01.wav'), str(tmp_path))
+    assert moved['wav']['path'] == path

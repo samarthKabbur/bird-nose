@@ -12,6 +12,7 @@ converts using robot_start.
 """
 import math
 import os
+import re
 
 import yaml
 
@@ -27,11 +28,22 @@ OPTIONAL_KEYS = ('description', 'birds', 'noise')
 
 # Checks this version of evaluate_run can judge, and the ones planned for
 # later steps (accepted in files, reported as not evaluated yet).
-EVALUATED_CHECKS = ('stops_reached', 'max_nav_failures')
+EVALUATED_CHECKS = ('stops_reached', 'max_nav_failures', 'samples_recorded')
 PLANNED_CHECKS = {
     'species_found': '4.3', 'min_confidence': '4.3', 'max_analysis_s': '4.3',
     'max_bearing_error_deg': '4.4', 'max_location_error_ft': '4.4',
 }
+
+
+# Simulated birds (step 4.2). Each bird has either a recorded clip
+# (data/clips/<clip>.wav) or a synthetic call generated in code; the kinds
+# must match bird_nose_audio.calls.SYNTHETIC (a test checks they do).
+SYNTHETIC_KINDS = ('chirp', 'trill')
+BIRD_REQUIRED = ('species', 'x', 'y', 'z', 'level_db', 'repeat_s')
+BIRD_SOUNDS = ('clip', 'synthetic')
+CLIP_ID = re.compile(r'^[A-Za-z0-9_-]+$')
+# Background ambience is not simulated yet (step 4.2 limitation).
+NOISE_BACKGROUNDS = ('none',)
 
 
 class ScenarioError(ValueError):
@@ -40,6 +52,66 @@ class ScenarioError(ValueError):
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _check_birds(birds):
+    """Return a list of problems with the birds list."""
+    if not isinstance(birds, list):
+        return ['birds must be a list']
+    problems = []
+    for i, bird in enumerate(birds):
+        where = f'birds[{i}]'
+        if not isinstance(bird, dict):
+            problems.append(f'{where} must be a mapping')
+            continue
+        for key in BIRD_REQUIRED:
+            if key not in bird:
+                problems.append(f'{where} is missing "{key}"')
+        for key in bird:
+            if key not in BIRD_REQUIRED + BIRD_SOUNDS:
+                problems.append(f'unknown key "{where}.{key}" (typo?)')
+        if 'species' in bird and not (isinstance(bird['species'], str) and bird['species']):
+            problems.append(f'{where}.species must be a name')
+        for key in ('x', 'y', 'z'):
+            if key in bird and not _is_number(bird[key]):
+                problems.append(f'{where}.{key} must be a number (metres, world frame)')
+        level = bird.get('level_db')
+        if 'level_db' in bird and not (_is_number(level) and 0 <= level <= 120):
+            problems.append(f'{where}.level_db must be a sound level at 1 m from 0 to 120 dB SPL')
+        repeat = bird.get('repeat_s')
+        if 'repeat_s' in bird and not (_is_number(repeat) and repeat >= 1):
+            problems.append(f'{where}.repeat_s must be at least 1 second')
+        sounds = [key for key in BIRD_SOUNDS if key in bird]
+        if len(sounds) != 1:
+            problems.append(f'{where} needs exactly one of clip (a xeno-canto ID) or '
+                            f'synthetic ({", ".join(SYNTHETIC_KINDS)})')
+        if 'clip' in bird and not (isinstance(bird['clip'], str) and CLIP_ID.match(bird['clip'])):
+            problems.append(f'{where}.clip must be a recording ID such as XC123456 '
+                            f'(read from data/clips/<clip>.wav)')
+        if 'synthetic' in bird and bird['synthetic'] not in SYNTHETIC_KINDS:
+            problems.append(f'{where}.synthetic must be one of {", ".join(SYNTHETIC_KINDS)}')
+    return problems
+
+
+def _check_noise(noise):
+    """Return a list of problems with the noise mapping."""
+    if not isinstance(noise, dict):
+        return ['noise must be a mapping, such as {mic_self_noise_db: 30, background: none}']
+    problems = []
+    for key in noise:
+        if key not in ('mic_self_noise_db', 'background'):
+            problems.append(f'unknown key "noise.{key}" (typo?)')
+    level = noise.get('mic_self_noise_db')
+    if 'mic_self_noise_db' in noise and not (_is_number(level) and 0 <= level <= 100):
+        problems.append('noise.mic_self_noise_db must be from 0 to 100 dB SPL')
+    if 'background' in noise and noise['background'] not in NOISE_BACKGROUNDS:
+        problems.append('noise.background must be none: background ambience is not '
+                        'simulated yet')
+    return problems
 
 
 def _check(data, stem):
@@ -95,11 +167,8 @@ def _check(data, stem):
                 if key not in ('waypoints', 'stop_every_ft', 'record_s'):
                     problems.append(f'unknown key "survey.{key}" (typo?)')
 
-    birds = data.get('birds', [])
-    if not isinstance(birds, list) or not all(
-            isinstance(b, dict) and isinstance(b.get('species'), str)
-            and _is_number(b.get('x')) and _is_number(b.get('y')) for b in birds):
-        problems.append('birds must be a list, each with species, x, and y')
+    problems += _check_birds(data.get('birds', []))
+    problems += _check_noise(data.get('noise', {}))
 
     checks = data.get('checks')
     if 'checks' in data:
@@ -113,6 +182,10 @@ def _check(data, stem):
             if 'stops_reached' in checks and not (
                     reached == 'all' or (isinstance(reached, int) and reached >= 0)):
                 problems.append('checks.stops_reached must be "all" or a whole number')
+            samples = checks.get('samples_recorded')
+            if 'samples_recorded' in checks and not (
+                    samples == 'all' or (_is_whole(samples) and samples >= 0)):
+                problems.append('checks.samples_recorded must be "all" or a whole number')
             failures = checks.get('max_nav_failures')
             if 'max_nav_failures' in checks and not (isinstance(failures, int)
                                                      and failures >= 0):
@@ -135,6 +208,7 @@ def load_scenario(path):
         raise ScenarioError(f'{path}:\n  - ' + '\n  - '.join(problems))
     data['robot_start'].setdefault('yaw', 0.0)
     data.setdefault('birds', [])
+    data.setdefault('noise', {})
     data['path'] = os.path.abspath(path)
     data['survey']['stop_spacing_m'] = data['survey']['stop_every_ft'] * FEET_TO_M
     return data
