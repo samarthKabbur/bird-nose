@@ -48,6 +48,8 @@ Development and simulation use localhost-only discovery (`ROS_AUTOMATIC_DISCOVER
 
 **How it showed up.** On 2026-12-04, 2 of 6 scenario runs failed at start-up with Nav2's lifecycle manager logging `bt_navigator/get_state service client: async_send_request failed`, and the survey reporting "Nav2 never became active, or no map arrived". Nav2 started last, so its lifecycle manager and `bt_navigator` were the participants that landed past ID 31.
 
+The same message also appeared once with every ID at 31 or below (2026-12-05). There is a second cause: between two processes that have just started, a service can look available before Fast DDS has connected its request or reply, and Fast DDS drops a reply it cannot deliver within 100 ms ("failed to send response ... client will not receive response" in the server's log). Nav2's lifecycle manager waits for that reply with no timeout. Running Nav2 composed removes both causes for Nav2: its lifecycle manager and servers share one participant, so their service calls never wait on discovery. SLAM's lifecycle bring-up (`lifecycle_manager_slam_toolbox` and its two nodes, separate processes) can still hang this way; see the Limitations in [bird_nose_bringup](../src/bird_nose_bringup/README.md#limitations).
+
 **Today's headroom** (`orchard_synthetic_calls`, measured on hero on 2026-12-05):
 
 | Stack | Peak participant ID | Participants at once |
