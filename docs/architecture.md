@@ -99,7 +99,7 @@ flowchart LR
     bag[("data/bags/&lt;run&gt;/<br/>MCAP")]
     eval["evaluate_run"]
     det["detector (4.3)"]
-    doa["doa + localizer (4.4)"]
+    doa["localization work<br/>(open)"]
     gz -->|"ground-truth pose<br/>(gz-transport)"| mic
     mic -->|"bird_nose/audio<br/>AudioChunk, 100 ms"| rec
     survey -->|"NavigateToPose"| nav2
