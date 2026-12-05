@@ -61,16 +61,17 @@ def start_audio_when_nav2_is_active(audio):
     Return an event handler that starts the audio process once Nav2 is active.
 
     The evidence is Nav2's lifecycle manager logging "Managed nodes are
-    active". Waiting for it keeps the number of ROS processes the same as
-    before audio was added while Nav2 starts: with localhost-only discovery,
-    rmw_fastrtps announces each DDS participant only to the first 32
-    participant ports, so participants that both get a later port never
-    discover each other. A scenario has about 32 by the time Nav2 is up, and
-    with the audio nodes started earlier, Nav2's last servers ended up past
-    that limit and its lifecycle manager waited for them forever (2026-12-04,
-    twice in a row). Started afterwards, the audio process only needs peers
-    that started before it, which hear its announcements. The handler reads
-    launch's own copy of the process output, so it adds no participant.
+    active"; the line names the lifecycle manager whether Nav2 runs composed
+    (output of nav2_container) or as separate processes. Waiting for it keeps
+    Nav2's start-up free of extra processes: with localhost-only discovery,
+    rmw_fastrtps announces each DDS participant only to participant IDs 0 to
+    31, so participants that both get a later ID never discover each other.
+    Before Nav2 was composed, a scenario was at that limit by the time Nav2
+    was up, and with the audio nodes started earlier, Nav2's last servers
+    ended up past it (2026-12-04, twice in a row). Started afterwards, the
+    audio process only needs peers that started before it, which hear its
+    announcements. The handler reads launch's own copy of the process output,
+    so it adds no participant. See "DDS discovery limit" in docs/ci.md.
     """
     started = []
 

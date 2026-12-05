@@ -71,7 +71,7 @@ Hosted CI runs these tests on every pull request, including the check that every
 
 ## Limitations
 
-- Version 1 judges navigation and whether each stop has a usable sample. It does not look inside the audio; detection, bearing, and location checks arrive with steps 4.3 and 4.4.
+- Version 1 judges navigation and whether each stop has a usable sample. It does not look inside the audio; detection checks arrive with step 4.3, and bearing and location checks with the localization work.
 - The expected channel count comes from the samples themselves, not from the microphone array file, so a run that is consistently wrong would not be caught here; the unit tests of `bird_nose_audio` cover the array.
 - `stops_reached` trusts Nav2's `SUCCEEDED`; it does not yet compare the robot's true pose with the stop.
 

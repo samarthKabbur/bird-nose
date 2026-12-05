@@ -12,7 +12,10 @@
 # The launch log goes to data/reports/scenario_logs/<UTC time>_<scenario>.log,
 # the recording to data/bags/<run>/, the WAV samples to data/samples/<run>/,
 # and the report to data/reports/<run>/.
-# Exit status is evaluate_run's: 0 pass, 1 fail, 2 could not evaluate.
+# Exit status is evaluate_run's: 0 pass, 1 fail, 2 could not evaluate. A
+# failed run that went past the DDS discovery limit (a participant ID of 32 or
+# more, see "DDS discovery limit" in docs/ci.md) also exits 2: nodes may have
+# missed each other, so the failure says nothing about the algorithms.
 #
 # Safety: refuses to run on ROS domain 0, with discovery wider than
 # localhost, or while other nodes are running on the same domain.
@@ -62,6 +65,13 @@ fi
 mkdir -p "$LOGS"
 launch_log="$LOGS/$(date -u +%Y%m%dT%H%M%SZ)_${SCENARIO//[^A-Za-z0-9_-]/_}.log"
 marker="$(mktemp)"
+# Sample the DDS participant IDs in use while the launch runs. The watcher
+# warns as soon as an ID reaches the discovery limit.
+participants="${launch_log%.log}_participants.tsv"
+python3 "$WS/tools/ci/dds_participants.py" watch --domain "$ROS_DOMAIN_ID" \
+  --out "$participants" &
+watcher=$!
+trap 'kill "$watcher" 2>/dev/null || true' EXIT
 log "running scenario $SCENARIO (headless: $SIM_HEADLESS); launch log: ${launch_log#"$WS"/}"
 set +e
 # ros2 launch rejects an empty value (seed:=), so pass seed only when set.
@@ -69,8 +79,18 @@ launch_args=(scenario:="$SCENARIO" headless:="$SIM_HEADLESS")
 [[ -n "${SEED:-}" ]] && launch_args+=(seed:="$SEED")
 ros2 launch bird_nose_bringup scenario.launch.py "${launch_args[@]}" > "$launch_log" 2>&1
 launch_status=$?
+kill "$watcher" 2>/dev/null || true
+wait "$watcher" 2>/dev/null || true
 set -e
 grep -E 'Scenario ending|Scenario [a-z_]+ \(seed' "$launch_log" || true
+read -r peak_id most_participants \
+  < <(python3 "$WS/tools/ci/dds_participants.py" peak "$participants")
+peak_id="${peak_id:--1}" most_participants="${most_participants:-0}"
+over_limit=false
+if (( peak_id >= 32 )); then
+  over_limit=true
+  log "WARNING: $(python3 "$WS/tools/ci/dds_participants.py" warning "$peak_id")"
+fi
 
 # Gazebo's server can outlive the launch: when it has not stopped 5 s after
 # SIGINT, launch sends SIGTERM to the `gz sim` Ruby wrapper, and the server
@@ -98,6 +118,7 @@ bag="$(find "$WS/data/bags" -maxdepth 1 -type d -name "*_scenario-${name}" -newe
 rm -f "$marker"
 if [[ -z "$bag" ]]; then
   log "no recording was made; see the launch log"
+  log "peak DDS participant ID: $peak_id of 31"
   exit 2
 fi
 
@@ -126,8 +147,20 @@ if [[ -f "$report" ]]; then
     echo "- Drive commands rejected by the wheel controller as stale: $stale"
     echo "- Nav2 control loops that missed 20 Hz: $late"
     echo "- sim_mic_array $chunk_time"
+    echo "- Peak DDS participant ID: $peak_id of 31 (at most $most_participants participants" \
+         "at once; samples in ${participants#"$WS"/})"
+    if [[ "$over_limit" == true ]]; then
+      echo "- **Warning:** past the discovery limit, so nodes may have missed each other." \
+           "See \"DDS discovery limit\" in docs/ci.md."
+    fi
   } >> "$report"
 fi
 log "drive commands rejected as stale: $stale; late Nav2 control loops: $late"
 log "sim_mic_array $chunk_time"
+log "peak DDS participant ID: $peak_id of 31 (at most $most_participants at once)"
+if [[ "$over_limit" == true && "$status" != 0 ]]; then
+  log "exiting 2 (could not evaluate) rather than $status: participant ID $peak_id was past" \
+      "the discovery limit, so this failure may be a discovery failure, not an algorithm one"
+  status=2
+fi
 exit "$status"

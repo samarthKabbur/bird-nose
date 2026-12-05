@@ -18,6 +18,7 @@ CI is the set of checks GitHub runs on every pull request, so a broken build or 
 - `bash -n` and `shellcheck` on the repository's shell scripts, except `tools/robot/`, which keeps Nuvo's scripts unchanged until Phase 5.
 - `docker compose config` for the base file with each overlay (none, NVIDIA, hardware) and each profile (none, `sim`, `operator`, `telemetry`).
 - `actionlint` on the workflow files, downloaded at a fixed version and checked against its published checksum.
+- `python3 -m unittest discover -s tools/ci -p 'test_*.py'`: unit tests for the CI scripts' own helpers, such as the DDS participant counter. They need no ROS.
 
 `build-test` (colcon build and test), a few minutes:
 
@@ -33,10 +34,42 @@ CI is the set of checks GitHub runs on every pull request, so a broken build or 
 | --- | --- |
 | Docs | `python3 tools/ci/check_docs.py` (host or container) |
 | Shell scripts | `shellcheck --severity=warning tools/*.sh tools/ci/*.sh containers/entrypoint.sh src/bird_nose_telemetry/scripts/record_run` |
+| CI script tests | `python3 -m unittest discover -s tools/ci -p 'test_*.py'` (host or container) |
 | Compose | `docker compose -f containers/compose.yaml --profile sim config --quiet` |
 | Build and test | In a `./tools/dev.sh` shell: `colcon build --symlink-install && colcon test && colcon test-result --verbose` |
 | Docker image | `./tools/dev.sh build` |
 | Simulation smoke test | In a `./tools/dev.sh` shell, with no other simulation running: `tools/ci/sim_smoke.sh` |
+
+## DDS discovery limit
+
+Development and simulation use localhost-only discovery (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`). In that mode Fast DDS can connect only about 32 ROS processes on one computer, and going past that fails silently. `run_scenario.sh` and `sim_smoke.sh` measure how close each run comes.
+
+**What the limit is.** Every ROS process creates one DDS participant (one per context; all nodes in the process share it). Each participant on a computer and domain gets a participant ID, the lowest one free, and listens for discovery on UDP port `7400 + 250 × domain + 10 + 2 × ID` (17910 for ID 0 on domain 42). With `LOCALHOST`, `rmw_fastrtps` sets the transport's `maxInitialPeersRange` to 32, so each participant announces itself only to the ports of IDs 0 to 31. A participant with ID 32 still finds everyone below 32, because they hear its announcements and answer. Two participants that both have IDs of 32 or more never find each other, and nothing logs an error.
+
+**How it showed up.** On 2026-12-04, 2 of 6 scenario runs failed at start-up with Nav2's lifecycle manager logging `bt_navigator/get_state service client: async_send_request failed`, and the survey reporting "Nav2 never became active, or no map arrived". Nav2 started last, so its lifecycle manager and `bt_navigator` were the participants that landed past ID 31.
+
+The same message also appeared once with every ID at 31 or below (2026-12-05). There is a second cause: between two processes that have just started, a service can look available before Fast DDS has connected its request or reply, and Fast DDS drops a reply it cannot deliver within 100 ms ("failed to send response ... client will not receive response" in the server's log). Nav2's lifecycle manager waits for that reply with no timeout. Running Nav2 composed removes both causes for Nav2: its lifecycle manager and servers share one participant, so their service calls never wait on discovery. SLAM's lifecycle bring-up (`lifecycle_manager_slam_toolbox` and its two nodes, separate processes) can still hang this way; see the Limitations in [bird_nose_bringup](../src/bird_nose_bringup/README.md#limitations).
+
+**Today's headroom** (`orchard_synthetic_calls`, measured on hero on 2026-12-05):
+
+| Stack | Peak participant ID | Participants at once |
+| --- | --- | --- |
+| Nav2 as eleven processes (before) | 32, past the limit | 33 |
+| Nav2 composed in `nav2_container` (now) | 22 | 23 |
+
+That leaves IDs 23 to 31 free. `sim_smoke.sh` peaks at about 21. A `ros2` command line tool, such as `ros2 topic list` in another terminal, and the `ros2` daemon it may start in the background, are participants too while they run, and so is the launch process itself once it loads components.
+
+**How the scripts check it.** `tools/ci/dds_participants.py` reads the bound UDP ports (from `/proc/net/udp`, as `ss -uln` does) every 2 s during the run and turns them into participant IDs. The report gets a line `Peak DDS participant ID: N of 31`. If any ID reaches 32, the script prints a warning at once and again at the end. If the run then fails, it exits with status 2 (could not evaluate) instead of 1, because the failure may be nodes missing each other rather than a problem in the algorithms. The samples are kept next to the launch log (`*_participants.tsv`). To check the computer by hand: `tools/ci/dds_participants.py ids --domain 42`.
+
+**The rule for new nodes:**
+
+1. Prefer adding a node to a process that already exists (as `sim_audio` runs `sim_mic_array` and the recorder together), or as a component in a container, over starting a new process.
+2. After adding one, run a scenario and check `Peak DDS participant ID` in the report. Keep it at 22 or below; the remaining IDs are the margin for the detector and the localization work.
+3. A node that only needs to run after start-up can start once Nav2 is active, as the audio does: it then needs only peers that started before it.
+
+Raising the limit (a Fast DDS XML profile with a larger `maxInitialPeersRange`, a discovery server, or another middleware) would change how the simulation stays isolated from the network, which the safety checks rely on, so it is a team decision recorded in the living doc, not a quick fix.
+
+> **Side note: why the failure is silent.** Discovery is a background exchange of announcements; DDS has no list of the participants it should have found, so it cannot know one is missing. The first visible effect is whatever waits on the missing peer: here, a service call from the lifecycle manager to `bt_navigator` that nobody answers. That is why the scripts measure the IDs directly instead of waiting for an error message.
 
 ## Cost and limits
 
