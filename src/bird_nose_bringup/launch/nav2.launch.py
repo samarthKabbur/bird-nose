@@ -16,6 +16,17 @@ Start-up is staged so it does not depend on timing:
 2. Nav2 starts once SLAM publishes a map, so its global costmap finds the
    map frame as soon as it activates. Without SLAM, Nav2 starts at once.
 
+Nav2's servers and its lifecycle manager run as components in one
+process, a component_container_isolated named nav2_container
+(use_composition, default true). One process is one DDS participant instead
+of eleven. With localhost-only discovery, rmw_fastrtps announces each
+participant only to participant IDs 0 to 31, and a scenario with Nav2 as
+separate processes reached ID 32: participants past that limit never
+discover each other, and Nav2's lifecycle manager failed to reach
+bt_navigator in 2 of 6 runs on hero (2026-12-04). The isolated container
+gives each component its own executor and thread, as separate processes
+had. See "DDS discovery limit" in docs/ci.md.
+
 Nav2's parameters are Clearpath's for this platform, plus Bird Nose's
 changes in bird_nose_navigation/config/nav2_overrides.yaml (merged by
 bird_nose_navigation.nav2_params). This file replaces the include of
@@ -32,11 +43,14 @@ from ament_index_python.packages import get_package_share_directory
 from bird_nose_navigation.nav2_params import build_params, load_yaml, write_params
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, GroupAction, IncludeLaunchDescription,
-                            LogInfo, OpaqueFunction, RegisterEventHandler)
+                            LogInfo, OpaqueFunction, RegisterEventHandler,
+                            SetEnvironmentVariable)
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace
+from launch_ros.descriptions import ParameterFile
+from nav2_common.launch import RewrittenYaml
 
 
 def default_setup_path():
@@ -119,8 +133,37 @@ def _launch_nav(context):
 
     navigation = os.path.join(get_package_share_directory('nav2_bringup'), 'launch',
                               'navigation_launch.py')
+    composition = LaunchConfiguration('use_composition').perform(context).lower() == 'true'
+    # navigation_launch.py loads its nodes into an existing container when
+    # composition is on; nav2_bringup's bringup_launch.py is what creates one,
+    # and this file does not use it, so start the container here, the same way.
+    container = []
+    if composition:
+        # The container gets the whole parameters file, under the namespace as
+        # navigation_launch.py rewrites it. Each component is given only its own
+        # node's parameters, but the costmaps are nodes that controller_server
+        # and planner_server create themselves; they read theirs from the
+        # file the process was started with. Without it they run on Nav2's
+        # defaults, and controller_server crashed while configuring
+        # (2026-12-05, hero).
+        configured_params = ParameterFile(
+            RewrittenYaml(source_file=params_file, root_key=namespace,
+                          param_rewrites={'autostart': 'true'}, convert_types=True),
+            allow_substs=True)
+        container = [
+            # As navigation_launch.py sets for its own processes: flush each log line.
+            SetEnvironmentVariable('RCUTILS_LOGGING_BUFFERED_STREAM', '1'),
+            Node(
+                package='rclcpp_components', executable='component_container_isolated',
+                name='nav2_container', output='screen',
+                parameters=[configured_params, {'autostart': True,
+                                                'use_sim_time': use_sim_time == 'true'}],
+                arguments=['--ros-args', '--log-level', 'info'],
+                remappings=[('/tf', 'tf'), ('/tf_static', 'tf_static')]),
+        ]
     nav2 = GroupAction([
         PushRosNamespace(namespace),
+        *container,
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(navigation),
             launch_arguments={
@@ -128,7 +171,8 @@ def _launch_nav(context):
                 'use_sim_time': use_sim_time,
                 'params_file': params_file,
                 'autostart': 'true',
-                'use_composition': 'False',
+                'use_composition': str(composition),
+                'container_name': 'nav2_container',
                 'use_respawn': 'false',
                 'log_level': 'info',
             }.items()),
@@ -162,5 +206,8 @@ def generate_launch_description():
                               description='Scan topic; empty picks one from robot.yaml'),
         DeclareLaunchArgument('nav2_overrides', default_value=default_overrides(),
                               description="Bird Nose's changes to Clearpath's Nav2 parameters"),
+        DeclareLaunchArgument('use_composition', default_value='true',
+                              description='Run the Nav2 servers in one process '
+                                          '(nav2_container) instead of one process each'),
         OpaqueFunction(function=_launch_nav),
     ])

@@ -11,7 +11,7 @@ Package type: `ament_cmake`, launch files only.
 | File | What it starts |
 | --- | --- |
 | `launch/sim.launch.py` | Copies `robot.yaml` into a scratch setup folder, then runs `clearpath_gz simulation.launch.py` from it |
-| `launch/nav2.launch.py` | SLAM (Clearpath's `slam.launch.py`, brought up by a retrying lifecycle manager), then Nav2 (Nav2's `navigation_launch.py`) once SLAM publishes a map, with Clearpath's Nav2 parameters plus Bird Nose's changes |
+| `launch/nav2.launch.py` | SLAM (Clearpath's `slam.launch.py`, brought up by a retrying lifecycle manager), then Nav2 (Nav2's `navigation_launch.py`, all servers in one process, `nav2_container`) once SLAM publishes a map, with Clearpath's Nav2 parameters plus Bird Nose's changes |
 | `launch/rviz.launch.py` | Clearpath's navigation RViz view, with the namespace read from `robot.yaml` |
 | `launch/scenario.launch.py` | One scenario end to end: simulation, then Nav2 and the survey once the simulation publishes, then the simulated microphone array and recorder once Nav2 is active, plus recording; stops when the survey ends |
 
@@ -48,6 +48,7 @@ Or the whole stack with Compose: `docker compose -f containers/compose.yaml --pr
 | `slam` | `true` | Build a map with SLAM (`slam.launch.py`) before starting `nav2.launch.py` |
 | `scan_topic` | empty | Scan topic for Nav2 and SLAM. Empty picks one from `robot.yaml`: the Ouster's `/<namespace>/sensors/lidar3d_0/scan` when there is no 2D lidar, as on Bird Nose. |
 | `nav2_overrides` | `bird_nose_navigation/config/nav2_overrides.yaml` | Bird Nose's changes to Clearpath's Nav2 parameters; see [bird_nose_navigation](../bird_nose_navigation/README.md) |
+| `use_composition` | `true` | Run Nav2's servers and its lifecycle manager as components in one process, `nav2_container` (a `component_container_isolated`). `false` starts one process each, as before 2026-12-05; useful to tell which server crashed, but it uses about ten more DDS participants (see [Why Nav2 runs in one process](#why-nav2-runs-in-one-process)). |
 
 ### scenario.launch.py arguments
 
@@ -59,7 +60,7 @@ Or the whole stack with Compose: `docker compose -f containers/compose.yaml --pr
 | `rviz` | `false` | Also open Clearpath's RViz view |
 | `record` | `true` | Record the run with `record_run` (to `data/bags/<run>/`) |
 
-`scenario.launch.py` uses event handlers rather than fixed delays: Nav2 and the survey start when `wait_for_topics` sees `/clock` and odometry; `sim_mic_array` and the recorder start, in one process (`sim_audio`), when Nav2's lifecycle manager logs "Managed nodes are active"; and the whole launch shuts down when the survey node exits or the scenario's `timeout_s` passes. The survey itself waits for Nav2, a SLAM map, and the recorder's action server before it starts. The audio waits for Nav2 because of a limit of localhost-only DDS discovery: about 32 ROS processes can find each other, and a scenario is at that number once Nav2 is up (see [bird_nose_audio](../bird_nose_audio/README.md#limitations)). It refuses to run on ROS domain 0. Run and judge in one step with `tools/ci/run_scenario.sh`.
+`scenario.launch.py` uses event handlers rather than fixed delays: Nav2 and the survey start when `wait_for_topics` sees `/clock` and odometry; `sim_mic_array` and the recorder start, in one process (`sim_audio`), when Nav2's lifecycle manager logs "Managed nodes are active"; and the whole launch shuts down when the survey node exits or the scenario's `timeout_s` passes. The survey itself waits for Nav2, a SLAM map, and the recorder's action server before it starts. The audio waits for Nav2 because of a limit of localhost-only DDS discovery: about 32 ROS processes can find each other (see [DDS discovery limit](../../docs/ci.md#dds-discovery-limit)). With Nav2 composed a scenario stays well under it, but starting the audio after Nav2 still keeps Nav2's start-up from competing with it. It refuses to run on ROS domain 0. Run and judge in one step with `tools/ci/run_scenario.sh`.
 
 Each run gets one name, `<date>_<time>_scenario-<name>`, used for the recording (`data/bags/<run>/`), the WAV samples (`data/samples/<run>/`, the recorder's `run` parameter), and the report (`data/reports/<run>/`). It passes the scenario file and seed to `sim_mic_array`, the Gazebo world and robot model name (`<namespace>/robot`, as clearpath_gz names it) for the ground-truth pose, and the scenario's `record_s` to the survey. The recorder's `/tf` and `/tf_static` are remapped into the robot namespace, where Clearpath publishes them. See [bird_nose_audio](../bird_nose_audio/README.md).
 
@@ -91,6 +92,17 @@ These launch files add no nodes of their own. The simulated robot publishes Clea
 
 > **Side note: why staging beats longer timeouts.** Starting everything at once creates a burst of load just when every node is waiting on every other, so timeouts trip at random. Waiting for evidence that the previous stage works (a published map) removes the race instead of hoping a bigger timeout is big enough.
 
+## Why Nav2 runs in one process
+
+With localhost-only discovery, Fast DDS can connect about 32 ROS processes on one computer: each process is one DDS participant, and a participant announces itself only to participant IDs 0 to 31. A scenario with Nav2's eleven nodes as separate processes reached ID 32, and in 2 of 6 runs on hero Nav2's lifecycle manager could not reach `bt_navigator` ("get_state service client: async_send_request failed"). Running Nav2 composed puts the eleven nodes in one process, one participant. The limit, today's numbers, and the rule for new nodes are in [docs/ci.md](../../docs/ci.md#dds-discovery-limit).
+
+`nav2.launch.py` starts the container itself, because Nav2's `navigation_launch.py` only loads nodes into an existing one (`nav2_bringup`'s `bringup_launch.py` normally creates it). Two details copy what `bringup_launch.py` does:
+
+- **The isolated container.** `component_container_isolated` gives every component its own single-threaded executor and thread, the closest match to separate processes: a slow callback in the planner cannot hold up the controller.
+- **The whole parameters file goes to the container, under the namespace.** Each component is loaded with only its own node's parameters, but `controller_server` and `planner_server` create their costmaps as further nodes inside the process, and those read their parameters from the file the process was started with. Without it, the local costmap ran on Nav2's defaults (no `voxel_layer`, no scan) and `controller_server` crashed while configuring MPPI. With the file, `ros2 param dump` gives the same parameters in both modes for every Nav2 node that had declared its parameters when it was dumped (13 of 15; `collision_monitor` and `docking_server` were still unconfigured in both modes).
+
+> **Side note: what composition changes.** The nodes, topics, services, parameters, and log messages stay the same; only the process around them changes. Log lines now come from `component_container_isolated-N` instead of `controller_server-N`, but each line still names its node (`[Nuvo_7100VTC_Series.controller_server]`). One crash now stops all of Nav2 rather than one server; with `use_respawn` off, as here, a crashed server stopped navigation anyway. Launch loads the components through a service call from its own ROS node, so the launch process itself becomes one participant.
+
 ## Why Nav2 is pointed at the Ouster
 
 Clearpath's Nav2 demos default to a 2D lidar scan, `sensors/lidar2d_0/scan`. Bird Nose has no 2D lidar, so `nav2.launch.py` reads `robot.yaml` from the setup folder and passes the Ouster's scan topic instead. In simulation, Clearpath's Gazebo bridge publishes that topic as `sensor_msgs/LaserScan` alongside the point cloud (`sensors/lidar3d_0/points`). It is a single ring, so SLAM accepts it without flattening the point cloud first. `nav2.launch.py` stops with a clear error if the simulation has not written `robot.yaml` yet.
@@ -105,7 +117,7 @@ Clearpath's generators write launch and parameter files next to `robot.yaml`. Mo
 
 ## Limitations
 
-- `nav2.launch.py` reproduces what Clearpath's `nav2.launch.py` does to its parameters (scan topic, drive type, rolling or static global costmap) so it can add Bird Nose's changes. If Clearpath changes that file, compare it with `clearpath_rewrites()` in `bird_nose_navigation`. Composition (all Nav2 nodes in one process) is not offered; Clearpath's launch file has it off by default too.
+- `nav2.launch.py` reproduces what Clearpath's `nav2.launch.py` does to its parameters (scan topic, drive type, rolling or static global costmap) so it can add Bird Nose's changes. If Clearpath changes that file, compare it with `clearpath_rewrites()` in `bird_nose_navigation`. Clearpath's launch file runs Nav2 without composition; Bird Nose runs it composed (see [Why Nav2 runs in one process](#why-nav2-runs-in-one-process)).
 - With SLAM (the default), the global costmap is Clearpath's 20 m by 20 m window that moves with the robot, so a goal must be within about 10 m. A costmap sized to the SLAM map would not work on open ground: it covers only what the lidar has hit, and goals beyond it are rejected at once. With `slam:=false` and a saved map, the costmap covers the whole map.
 - The simulated Ouster scan works with SLAM and Nav2 as-is: it is one ring of 1024 points from −π to +π at about 11.5 Hz (first Phase 2 run, 2026-11-06). The physical Ouster's driver may publish differently; check in Phase 5.
 
