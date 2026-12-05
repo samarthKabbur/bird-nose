@@ -39,6 +39,11 @@ jobs:
           for f in "${scripts[@]}"; do bash -n "$f"; done
           shellcheck --severity=warning "${scripts[@]}"
 
+      - name: CI script unit tests
+        # Helpers the run scripts use, such as the DDS participant counter.
+        # Standard library only; no ROS needed.
+        run: python3 -m unittest discover -s tools/ci -p 'test_*.py' -v
+
       - name: Compose files and every profile and overlay
         run: |
           cp containers/.env.example containers/.env

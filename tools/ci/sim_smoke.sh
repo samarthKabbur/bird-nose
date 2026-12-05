@@ -13,6 +13,11 @@
 # Logs and a short report go to data/reports/sim_smoke/<UTC time>/, which
 # Git ignores.
 #
+# Exit status: 0 pass, 1 fail, 2 could not run. A failure after a DDS
+# participant ID reached 32 or more (past the localhost discovery limit, see
+# "DDS discovery limit" in docs/ci.md) also exits 2, because nodes may simply
+# have missed each other.
+#
 # Safety: refuses to run on ROS domain 0 or with discovery wider than
 # localhost, so it can never reach the physical robot.
 set -euo pipefail
@@ -29,7 +34,39 @@ ROBOT_YAML="${ROBOT_YAML:-$WS/config/robots/husky-a200/robot.yaml}"
 OUT="$WS/data/reports/sim_smoke/$(date -u +%Y%m%dT%H%M%SZ)"
 
 log() { echo "[sim_smoke $(date -u +%H:%M:%S)] $*"; }
-fail() { log "FAIL: $*"; echo "- Result: **FAIL** ($*)" >> "$OUT/report.md"; exit 1; }
+
+# DDS participant IDs in use, sampled in the background while the test runs.
+PARTICIPANTS_PY="$WS/tools/ci/dds_participants.py"
+WATCHER=""
+PEAK_ID=-1
+# Stop the sampler, add the peak to the report, and warn if it crossed the limit.
+participants_summary() {
+  [[ -n "$WATCHER" ]] || return 0
+  kill "$WATCHER" 2>/dev/null || true
+  wait "$WATCHER" 2>/dev/null || true
+  WATCHER=""
+  local most
+  read -r PEAK_ID most < <(python3 "$PARTICIPANTS_PY" peak "$OUT/participants.tsv")
+  PEAK_ID="${PEAK_ID:--1}"
+  log "peak DDS participant ID: $PEAK_ID of 31 (at most ${most:-0} at once)"
+  echo "- Peak DDS participant ID: $PEAK_ID of 31 (at most ${most:-0} participants at once)" \
+    >> "$OUT/report.md"
+  if (( PEAK_ID >= 32 )); then
+    log "WARNING: $(python3 "$PARTICIPANTS_PY" warning "$PEAK_ID")"
+    echo "- **Warning:** past the discovery limit; see \"DDS discovery limit\" in docs/ci.md." \
+      >> "$OUT/report.md"
+  fi
+}
+fail() {
+  participants_summary
+  log "FAIL: $*"
+  echo "- Result: **FAIL** ($*)" >> "$OUT/report.md"
+  if (( PEAK_ID >= 32 )); then
+    log "exiting 2 (could not evaluate): the discovery limit was crossed"
+    exit 2
+  fi
+  exit 1
+}
 
 # --- Safety guard -----------------------------------------------------------
 if [[ "${ROS_DOMAIN_ID:-0}" == "0" ]]; then
@@ -54,6 +91,7 @@ mkdir -p "$OUT"
 # Stop everything this script started, whatever happens.
 PIDS=()
 cleanup() {
+  [[ -n "$WATCHER" ]] && kill "$WATCHER" 2>/dev/null
   for pid in "${PIDS[@]}"; do kill -INT -- "-$pid" 2>/dev/null || true; done
   sleep 5
   for pid in "${PIDS[@]}"; do kill -KILL -- "-$pid" 2>/dev/null || true; done
@@ -133,6 +171,11 @@ fi
 NS="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["system"]["ros2"]["namespace"])' "$ROBOT_YAML")"
 log "robot namespace: $NS"
 
+# --- Participant sampler ---------------------------------------------------------
+# Warns at once if a participant ID reaches the discovery limit.
+python3 "$PARTICIPANTS_PY" watch --domain "$ROS_DOMAIN_ID" --out "$OUT/participants.tsv" &
+WATCHER=$!
+
 # --- Simulation ---------------------------------------------------------------
 # setsid gives each launch its own process group, so cleanup stops all of it.
 setsid ros2 launch bird_nose_bringup sim.launch.py headless:="$SIM_HEADLESS" robot_yaml:="$ROBOT_YAML" \
@@ -171,6 +214,7 @@ status="$(send_goal "$OUT/goal.log")"
 
 elapsed=$(( SECONDS - start ))
 if [[ "$status" == "SUCCEEDED" ]]; then
+  participants_summary
   log "PASS: goal reached in ${elapsed}s"
   echo "- Result: **PASS**, goal reached in ${elapsed} s" >> "$OUT/report.md"
 else
