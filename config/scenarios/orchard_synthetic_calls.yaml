@@ -1,0 +1,40 @@
+# Two synthetic birds beside the orchard-edge survey (Phase 4 step 4.2).
+#
+# The same route and start as orchard_nav_survey: 24.4 m (80 ft) along the
+# open ground south of the first row of trees (y = -8.8), four 20 ft stops,
+# at x = 6.1, 12.2, 18.3, and 24.4.
+#
+# Two birds call with synthetic sounds generated in code (no audio files):
+#
+# - a chirp on the open side, 7.2 m south of the route, 1.5 m up (a bird in
+#   low scrub);
+# - a trill near the trees, 5.3 m north of the route between the first two
+#   rows (y = -6.1 and -3.1), 3.5 m up in the canopy.
+#
+# Each stop records 10 s, so it hears both birds at least once (they call
+# every 6 s and 8 s). The scenario proves the audio pipeline: one WAV file
+# per stop, with the delays between microphones that direction finding
+# (step 4.4) will measure. Species names are placeholders until the species
+# list is settled; BirdNET will not recognise synthetic calls.
+
+format: 1
+name: orchard_synthetic_calls
+description: Orchard-edge survey with two synthetic birds; one WAV per stop
+world: orchard
+robot_start: {x: 0.0, y: -8.8, yaw: 0.0}  # world frame; metres, radians
+seed: 1
+survey:
+  waypoints: [[0.0, -8.8], [24.4, -8.8]]  # world frame, metres
+  stop_every_ft: 20
+  record_s: 10                            # seconds of audio at each stop
+birds:                                    # world frame, metres; level at 1 m
+  - {species: Placeholder open-side bird, x: 9.0, y: -16.0, z: 1.5,
+     synthetic: chirp, level_db: 70, repeat_s: 6}
+  - {species: Placeholder canopy bird, x: 17.0, y: -3.5, z: 3.5,
+     synthetic: trill, level_db: 72, repeat_s: 8}
+noise: {mic_self_noise_db: 30, background: none}
+timeout_s: 900                            # wall-clock limit for the whole run
+checks:
+  stops_reached: all
+  max_nav_failures: 0
+  samples_recorded: all

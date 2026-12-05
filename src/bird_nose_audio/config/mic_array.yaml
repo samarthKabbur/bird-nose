@@ -1,0 +1,40 @@
+# Microphone array geometry: where each microphone sits on the robot.
+#
+# NOMINAL, UNMEASURED. Every number below is an estimate from the robot
+# model and the lab photos, not a measurement. The real positions and the
+# 16SoundsUSB channel each module is wired to are a Phase 5 lab item; when
+# they are measured, only this file changes.
+#
+# Positions are in the robot's base frame (base_link, REP 103: x forward,
+# y left, z up), in metres. "channel" is the column of each microphone in
+# AudioChunk messages and WAV files; channels must run 0, 1, ..., N-1. Any
+# number of microphones works; nothing in the code assumes eight.
+#
+# Where the numbers come from:
+#
+# - Top-plate corners (channels 0-3). Clearpath's A200 description, PACS
+#   top plate (robot.yaml: top_plate, model pacs): a 0.67 m x 0.59 m plate
+#   whose centre is 0.048 m ahead of base_link (top_plate_joint), mounted on
+#   default_mount 0.224 m above base_link, 6.35 mm thick. Its corners are at
+#   x = 0.048 +/- 0.335 = +0.383 / -0.287 and y = +/-0.295; its top surface
+#   at z = 0.230. Rounded to the centimetre, plus about 1 cm for the module
+#   itself: z = 0.24.
+# - Crossbar beside the Ouster (channels 4-7). robot.yaml puts the Ouster
+#   at x = 0, y = 0, about 0.3 m above base_link (marked ROUGH there). The
+#   photos show four modules on the crossbar beside it: two on each side,
+#   placed here 0.12 m and 0.24 m either side of the centre line, at the
+#   Ouster's height.
+#
+# The array is three-dimensional (the crossbar modules sit 6 cm higher than
+# the corners); version 1 of direction finding still estimates azimuth only.
+
+frame_id: base_link
+microphones:
+  - {channel: 0, name: plate_front_left,     x: 0.38,  y: 0.29,  z: 0.24}
+  - {channel: 1, name: plate_front_right,    x: 0.38,  y: -0.29, z: 0.24}
+  - {channel: 2, name: plate_rear_left,      x: -0.29, y: 0.29,  z: 0.24}
+  - {channel: 3, name: plate_rear_right,     x: -0.29, y: -0.29, z: 0.24}
+  - {channel: 4, name: crossbar_left_outer,  x: 0.0,   y: 0.24,  z: 0.30}
+  - {channel: 5, name: crossbar_left_inner,  x: 0.0,   y: 0.12,  z: 0.30}
+  - {channel: 6, name: crossbar_right_inner, x: 0.0,   y: -0.12, z: 0.30}
+  - {channel: 7, name: crossbar_right_outer, x: 0.0,   y: -0.24, z: 0.30}

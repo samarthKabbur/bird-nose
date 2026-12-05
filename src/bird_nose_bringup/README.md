@@ -13,7 +13,7 @@ Package type: `ament_cmake`, launch files only.
 | `launch/sim.launch.py` | Copies `robot.yaml` into a scratch setup folder, then runs `clearpath_gz simulation.launch.py` from it |
 | `launch/nav2.launch.py` | SLAM (Clearpath's `slam.launch.py`, brought up by a retrying lifecycle manager), then Nav2 (Nav2's `navigation_launch.py`) once SLAM publishes a map, with Clearpath's Nav2 parameters plus Bird Nose's changes |
 | `launch/rviz.launch.py` | Clearpath's navigation RViz view, with the namespace read from `robot.yaml` |
-| `launch/scenario.launch.py` | One scenario end to end: simulation, then Nav2 and the survey once the simulation publishes, plus recording; stops when the survey ends |
+| `launch/scenario.launch.py` | One scenario end to end: simulation, then Nav2 and the survey once the simulation publishes, then the simulated microphone array and recorder once Nav2 is active, plus recording; stops when the survey ends |
 
 ## Usage
 
@@ -57,9 +57,11 @@ Or the whole stack with Compose: `docker compose -f containers/compose.yaml --pr
 | `seed` | empty | Random seed; empty uses the scenario's own |
 | `headless` | `false` | Run Gazebo without its window |
 | `rviz` | `false` | Also open Clearpath's RViz view |
-| `record` | `true` | Record the run with `record_run` (to `data/bags/<date>_<time>_scenario-<name>/`) |
+| `record` | `true` | Record the run with `record_run` (to `data/bags/<run>/`) |
 
-`scenario.launch.py` uses event handlers rather than fixed delays: Nav2 and the survey start when `wait_for_topics` sees `/clock` and odometry, and the whole launch shuts down when the survey node exits or the scenario's `timeout_s` passes. It refuses to run on ROS domain 0. Run and judge in one step with `tools/ci/run_scenario.sh`.
+`scenario.launch.py` uses event handlers rather than fixed delays: Nav2 and the survey start when `wait_for_topics` sees `/clock` and odometry; `sim_mic_array` and the recorder start, in one process (`sim_audio`), when Nav2's lifecycle manager logs "Managed nodes are active"; and the whole launch shuts down when the survey node exits or the scenario's `timeout_s` passes. The survey itself waits for Nav2, a SLAM map, and the recorder's action server before it starts. The audio waits for Nav2 because of a limit of localhost-only DDS discovery: about 32 ROS processes can find each other, and a scenario is at that number once Nav2 is up (see [bird_nose_audio](../bird_nose_audio/README.md#limitations)). It refuses to run on ROS domain 0. Run and judge in one step with `tools/ci/run_scenario.sh`.
+
+Each run gets one name, `<date>_<time>_scenario-<name>`, used for the recording (`data/bags/<run>/`), the WAV samples (`data/samples/<run>/`, the recorder's `run` parameter), and the report (`data/reports/<run>/`). It passes the scenario file and seed to `sim_mic_array`, the Gazebo world and robot model name (`<namespace>/robot`, as clearpath_gz names it) for the ground-truth pose, and the scenario's `record_s` to the survey. The recorder's `/tf` and `/tf_static` are remapped into the robot namespace, where Clearpath publishes them. See [bird_nose_audio](../bird_nose_audio/README.md).
 
 > **Side note: event handlers instead of sleeps.** A fixed delay ("start Nav2 after 30 s") is too short on a slow computer and wastes time on a fast one. `RegisterEventHandler(OnProcessExit(...))` starts the next part exactly when the previous one reports it is ready, which also makes runs more repeatable.
 
@@ -110,4 +112,5 @@ Clearpath's generators write launch and parameter files next to `robot.yaml`. Mo
 ## See also
 
 - [containers](../../containers/README.md): the `sim`, `nav2`, and `rviz` services
+- [bird_nose_audio](../bird_nose_audio/README.md): `sim_mic_array` and the recorder
 - [Clearpath simulator docs](https://docs.clearpathrobotics.com/docs/ros/tutorials/simulator/simulate)

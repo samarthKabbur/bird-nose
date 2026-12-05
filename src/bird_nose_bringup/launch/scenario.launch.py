@@ -1,5 +1,5 @@
 """
-Run one scenario end to end: simulation, Nav2, survey, and recording.
+Run one scenario end to end: simulation, Nav2, audio, survey, and recording.
 
     ros2 launch bird_nose_bringup scenario.launch.py scenario:=orchard_nav_survey
 
@@ -10,8 +10,16 @@ Order of events:
 2. Wait until /clock and the robot's odometry publish (wait_for_topics).
 3. Start Nav2 with SLAM (nav2.launch.py) and the survey node, with the
    scenario's route converted to the map frame.
-4. When the survey node exits, shut everything down; the recorder then
+4. Once Nav2 logs that it is active, start the simulated microphone array
+   and the recorder, in one process (sim_audio). The survey waits until
+   Nav2 is active, SLAM has a map, and the recorder's action server is up,
+   so no fixed delays are needed.
+5. When the survey node exits, shut everything down; record_run then
    finishes its file. The scenario's timeout_s also shuts the run down.
+
+One run name, <date>_<time>_scenario-<name>, is shared by the recording
+(data/bags/<run>/), the samples (data/samples/<run>/), and the report that
+run_scenario.sh writes (data/reports/<run>/).
 
 Judge the recording afterwards with
 `ros2 run bird_nose_evaluation evaluate_run <recording>`, or use
@@ -19,6 +27,7 @@ tools/ci/run_scenario.sh, which does both.
 
 Refuses to run on ROS domain 0, the physical robot's domain.
 """
+from datetime import datetime
 import os
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
@@ -27,7 +36,7 @@ from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess,
                             IncludeLaunchDescription, LogInfo, OpaqueFunction,
                             RegisterEventHandler, TimerAction)
-from launch.event_handlers import OnProcessExit
+from launch.event_handlers import OnProcessExit, OnProcessIO
 from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -45,6 +54,35 @@ def default_robot_yaml():
 
 def _shutdown(reason):
     return [LogInfo(msg=f'Scenario ending: {reason}'), EmitEvent(event=Shutdown(reason=reason))]
+
+
+def start_audio_when_nav2_is_active(audio):
+    """
+    Return an event handler that starts the audio process once Nav2 is active.
+
+    The evidence is Nav2's lifecycle manager logging "Managed nodes are
+    active". Waiting for it keeps the number of ROS processes the same as
+    before audio was added while Nav2 starts: with localhost-only discovery,
+    rmw_fastrtps announces each DDS participant only to the first 32
+    participant ports, so participants that both get a later port never
+    discover each other. A scenario has about 32 by the time Nav2 is up, and
+    with the audio nodes started earlier, Nav2's last servers ended up past
+    that limit and its lifecycle manager waited for them forever (2026-12-04,
+    twice in a row). Started afterwards, the audio process only needs peers
+    that started before it, which hear its announcements. The handler reads
+    launch's own copy of the process output, so it adds no participant.
+    """
+    started = []
+
+    def on_output(event):
+        text = event.text.decode(errors='replace')
+        if (not started and 'lifecycle_manager_navigation' in text
+                and 'Managed nodes are active' in text):
+            started.append(True)
+            return [LogInfo(msg='Nav2 is active; starting sim_mic_array and the recorder'), audio]
+        return None
+
+    return RegisterEventHandler(OnProcessIO(on_stdout=on_output, on_stderr=on_output))
 
 
 def _launch_scenario(context):
@@ -77,6 +115,26 @@ def _launch_scenario(context):
     nav2 = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(bringup, 'launch', 'nav2.launch.py')))
 
+    run = f"{datetime.now():%Y-%m-%d_%H%M%S}_scenario-{scenario['name']}"
+    # sim_mic_array and the recorder run in one process (sim_audio), started
+    # once Nav2 reports it is active. See start_audio_when_nav2_is_active().
+    audio = Node(
+        package='bird_nose_audio', executable='sim_audio', namespace=namespace,
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            # sim_mic_array
+            'scenario_file': scenario['path'],
+            'seed': int(seed),
+            'gz_world': scenario['world'],
+            # clearpath_gz names the robot model <namespace>/robot (robot_spawn.launch.py).
+            'gz_model': f'{namespace}/robot',
+            # recorder
+            'run': run,
+        }],
+        # Clearpath publishes TF under the robot namespace.
+        remappings=[('/tf', 'tf'), ('/tf_static', 'tf_static')])
+
     route = [value for point in route_in_map(scenario) for value in point]
     survey = Node(
         package='bird_nose_survey', executable='survey', namespace=namespace, output='screen',
@@ -84,7 +142,7 @@ def _launch_scenario(context):
             'use_sim_time': True,
             'route_xy': route,
             'stop_spacing_m': scenario['survey']['stop_spacing_m'],
-            'dwell_s': float(scenario['survey']['record_s']),
+            'record_s': float(scenario['survey']['record_s']),
             'max_attempts': 2,
         }])
 
@@ -95,10 +153,12 @@ def _launch_scenario(context):
 
     actions = [
         LogInfo(msg=f"Scenario {scenario['name']} (seed {seed}) from {scenario['path']}"),
+        LogInfo(msg=f'Run {run}: samples go to data/samples/{run}/'),
         sim,
         wait_for_sim,
         RegisterEventHandler(OnProcessExit(target_action=wait_for_sim,
                                            on_exit=after_sim_ready)),
+        start_audio_when_nav2_is_active(audio),
         RegisterEventHandler(OnProcessExit(
             target_action=survey, on_exit=lambda *_: _shutdown('survey finished'))),
         TimerAction(period=float(scenario['timeout_s']),
@@ -113,7 +173,7 @@ def _launch_scenario(context):
                                   'bird_nose_telemetry', 'record_run')
         actions.append(ExecuteProcess(
             cmd=[record_run, f"scenario-{scenario['name']}"],
-            additional_env={'SCENARIO': scenario['name'], 'SEED': seed,
+            additional_env={'SCENARIO': scenario['name'], 'SEED': seed, 'RUN_NAME': run,
                             'NOTES': 'scenario.launch.py'},
             output='screen', sigterm_timeout='30', sigkill_timeout='30'))
     return actions

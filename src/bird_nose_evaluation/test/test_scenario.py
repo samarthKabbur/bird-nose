@@ -87,3 +87,57 @@ def test_find_scenario_by_name(tmp_path):
 def test_repository_scenarios_are_valid(path):
     """Every scenario committed to the repository loads without problems."""
     load_scenario(path)
+
+
+BIRDS = [
+    {'species': 'Cardinalis cardinalis', 'x': 5.0, 'y': 8.0, 'z': 3.0, 'synthetic': 'chirp',
+     'level_db': 70, 'repeat_s': 6},
+    {'species': 'Thryothorus ludovicianus', 'x': 9.0, 'y': -4.0, 'z': 1.5, 'clip': 'XC123456',
+     'level_db': 65, 'repeat_s': 9.5},
+]
+
+
+def test_birds_noise_and_samples_check_load(tmp_path):
+    """Synthetic and clip birds, noise, and samples_recorded are accepted."""
+    scenario = load_scenario(write(tmp_path, dict(
+        VALID, birds=BIRDS, noise={'mic_self_noise_db': 25, 'background': 'none'},
+        checks={'stops_reached': 'all', 'samples_recorded': 'all'})))
+    assert scenario['birds'][1]['clip'] == 'XC123456'
+    assert load_scenario(write(tmp_path, dict(VALID, checks={'samples_recorded': 3})))
+    assert load_scenario(write(tmp_path, VALID))['noise'] == {}
+
+
+def test_every_bird_and_noise_problem_is_reported_at_once(tmp_path):
+    """Each mistake in birds, noise, and the new check is named in one error."""
+    bad_birds = [
+        {'species': 'a', 'x': 1, 'y': 2, 'level_db': 70, 'repeat_s': 5, 'synthetic': 'chirp'},
+        {'species': 'b', 'x': 1, 'y': 2, 'z': 'high', 'level_db': 300, 'repeat_s': 0.5,
+         'clip': 'XC1', 'synthetic': 'chirp'},
+        {'species': 'c', 'x': 1, 'y': 2, 'z': 1, 'level_db': 60, 'repeat_s': 5,
+         'synthetic': 'warble', 'volume': 3},
+        {'species': 'd', 'x': 1, 'y': 2, 'z': 1, 'level_db': 60, 'repeat_s': 5,
+         'clip': '../etc/passwd'},
+        {'species': 'e', 'x': 1, 'y': 2, 'z': 1, 'level_db': 60, 'repeat_s': 5},
+    ]
+    bad = dict(VALID, birds=bad_birds, noise={'mic_self_noise_db': -3, 'background': 'wind',
+                                              'rain': True},
+               checks={'samples_recorded': 'some'})
+    with pytest.raises(ScenarioError) as error:
+        load_scenario(write(tmp_path, bad))
+    text = str(error.value)
+    for fragment in ('birds[0] is missing "z"', 'birds[1].z must be a number',
+                     'birds[1].level_db', 'birds[1].repeat_s', 'birds[1] needs exactly one',
+                     'birds[2].synthetic must be one of chirp, trill',
+                     'unknown key "birds[2].volume"', 'birds[3].clip must be a recording ID',
+                     'birds[4] needs exactly one', 'noise.mic_self_noise_db',
+                     'noise.background must be none', 'unknown key "noise.rain"',
+                     'checks.samples_recorded must be "all" or a whole number'):
+        assert fragment in text, fragment
+
+
+def test_birds_and_noise_must_have_the_right_shape(tmp_path):
+    """The birds key must hold a list and noise a mapping."""
+    with pytest.raises(ScenarioError) as error:
+        load_scenario(write(tmp_path, dict(VALID, birds={'a': 1}, noise=[1])))
+    assert 'birds must be a list' in str(error.value)
+    assert 'noise must be a mapping' in str(error.value)

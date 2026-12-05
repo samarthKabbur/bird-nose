@@ -7,18 +7,22 @@
 #   <short-name>  what this run tests, e.g. first-sim-nav2 (letters, digits, - and _)
 #   [topic ...]   topics to record; default is every topic except point
 #                 clouds and camera images, which are very large (a minute of
-#                 Ouster point clouds is several GB)
+#                 Ouster point clouds is several GB), and raw microphone audio
+#                 (AudioChunk, about 0.8 MB/s for eight channels), which the
+#                 recorder already keeps as one WAV file per survey stop
 #
 # Optional environment variables:
-#   FULL=1     with no topics given, record everything, point clouds included
+#   FULL=1     with no topics given, record everything, point clouds and audio included
+#   RUN_NAME   full name of the output folder (default: <date>_<time>_<short-name>);
+#              scenario.launch.py sets it so the run's samples and report share it
 #   SCENARIO   scenario name (default: none)
 #   SEED       random seed (default: none)
 #   NOTES      operator notes (default: asked for at the end)
 #
-# Output: $BIRD_NOSE_WS/data/bags/<date>_<time>_<short-name>/
+# Output: $BIRD_NOSE_WS/data/bags/<date>_<time>_<short-name>/ (or $RUN_NAME/)
 #   *.mcap               the recording
 #   metadata.yaml        written by ros2 bag
-#   run_metadata.yaml    commit, base image, robot config, ROS settings, outcome
+#   run_metadata.yaml    commit, base image, robot config, ROS settings, samples folder, outcome
 #
 # Stop recording with Ctrl+C; the script then asks for the outcome (only in
 # a terminal; when started by a launch file it writes "unknown").
@@ -34,7 +38,12 @@ fi
 shift
 topics=("$@")
 
-out_dir="${WS}/data/bags/$(date +%F_%H%M%S)_${name}"
+run_name="${RUN_NAME:-$(date +%F_%H%M%S)_${name}}"
+if [[ ! "${run_name}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "RUN_NAME uses only letters, digits, - and _" >&2
+  exit 1
+fi
+out_dir="${WS}/data/bags/${run_name}"
 mkdir -p "${WS}/data/bags"
 
 git_commit="$(git -C "${WS}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -68,9 +77,10 @@ elif [[ "${FULL:-0}" == "1" ]]; then
   selection="all topics"
   ros2 bag record -s mcap -o "${out_dir}" --all &
 else
-  selection="all topics except point clouds and images"
+  selection="all topics except point clouds, images, and raw audio"
   ros2 bag record -s mcap -o "${out_dir}" --all \
-    --exclude-topic-types sensor_msgs/msg/PointCloud2 sensor_msgs/msg/Image &
+    --exclude-topic-types sensor_msgs/msg/PointCloud2 sensor_msgs/msg/Image \
+      bird_nose_interfaces/msg/AudioChunk &
 fi
 bag_pid=$!
 stop_bag() { kill -TERM "${bag_pid}" 2>/dev/null || true; }
@@ -96,6 +106,10 @@ if [[ -t 0 ]]; then
   read -r -p "Outcome [pass/fail/unknown]: " outcome || true
 fi
 
+# Samples the recorder wrote for this run, if any (scenario runs share the name).
+samples_dir="data/samples/${run_name}"
+[[ -d "${WS}/${samples_dir}" ]] || samples_dir="none"
+
 # yaml_str: quote a value for YAML (single quotes, doubled inside).
 yaml_str() { printf "'%s'" "${1//\'/\'\'}"; }
 
@@ -116,6 +130,7 @@ ros:
   domain_id: $(yaml_str "${ROS_DOMAIN_ID:-unset}")
   rmw: $(yaml_str "${RMW_IMPLEMENTATION:-unset}")
 topics: $(yaml_str "${selection}")
+samples: $(yaml_str "${samples_dir}")
 scenario: $(yaml_str "${SCENARIO:-none}")
 seed: $(yaml_str "${SEED:-none}")
 operator_notes: $(yaml_str "${notes}")

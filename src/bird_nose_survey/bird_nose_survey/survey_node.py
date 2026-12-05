@@ -2,20 +2,19 @@
 Survey node: drive a route through Nav2, stopping at each survey stop.
 
 The route comes in as parameters (map frame). The node waits until Nav2 is
-active and SLAM has published a map, sends NavigateToPose goals stop by
-stop (retrying a failed stop up to max_attempts times), waits at each stop
-it reaches, and reports every step as a SurveyEvent on
-bird_nose/survey_events.
+active, SLAM has published a map, and the recorder's RecordSample action
+server is up; then it sends NavigateToPose goals stop by stop (retrying a
+failed stop up to max_attempts times), asks the recorder for a sample of
+record_s seconds at each stop it reaches, and reports every step as a
+SurveyEvent on bird_nose/survey_events.
 When the survey is over it exits, which lets scenario.launch.py shut the
 run down.
-
-Step 4.1 only waits at each stop. Step 4.2 replaces the wait with a
-RecordSample request to the recorder.
 """
 import sys
 import time
 
 from action_msgs.msg import GoalStatus
+from bird_nose_interfaces.action import RecordSample
 from bird_nose_interfaces.msg import SurveyEvent
 from bird_nose_survey.route import stops_along_route, yaw_to_quaternion
 from geometry_msgs.msg import Pose
@@ -25,7 +24,6 @@ from nav_msgs.msg import OccupancyGrid
 from rcl_interfaces.msg import FloatingPointRange, IntegerRange, ParameterDescriptor
 import rclpy
 from rclpy.action import ActionClient
-from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -65,8 +63,17 @@ class SurveyNode(Node):
             _float_param('Distance between stops along the route, metres (6.096 m = 20 ft)',
                          0.5, 100.0))
         self.declare_parameter(
-            'dwell_s', 30.0,
-            _float_param('Time to stay at each stop reached, simulation seconds', 0.0, 600.0))
+            'record_s', 30.0,
+            _float_param('Length of the sample recorded at each stop reached, seconds of '
+                         'audio (0 records nothing)', 0.0, 600.0))
+        self.declare_parameter(
+            'recorder_timeout_s', 120.0,
+            _float_param('Wall-clock seconds to wait at start-up for the recorder action '
+                         'server', 1.0, 1800.0))
+        self.declare_parameter(
+            'record_timeout_s', 300.0,
+            _float_param('Wall-clock seconds allowed for one recording before it is '
+                         'canceled', 10.0, 3600.0))
         self.declare_parameter(
             'goal_timeout_s', 180.0,
             _float_param('Wall-clock seconds allowed to reach one stop before giving up',
@@ -83,6 +90,7 @@ class SurveyNode(Node):
 
         self._events = self.create_publisher(SurveyEvent, 'bird_nose/survey_events', EVENT_QOS)
         self._navigate = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+        self._record = ActionClient(self, RecordSample, 'bird_nose/record_sample')
         self._bt_state = self.create_client(GetState, 'bt_navigator/get_state')
         # SLAM publishes the map with transient local durability, so this gets
         # the latest map even if it was published before the subscription.
@@ -150,11 +158,32 @@ class SurveyNode(Node):
             return 'TIMEOUT'
         return STATUS_NAMES.get(result.result().status, f'STATUS_{result.result().status}')
 
-    def _dwell(self, seconds):
-        """Stay put for seconds of node time (simulation time when use_sim_time is set)."""
-        end = self.get_clock().now() + Duration(seconds=seconds)
-        while rclpy.ok() and self.get_clock().now() < end:
-            rclpy.spin_once(self, timeout_sec=0.1)
+    def _record_sample(self, index):
+        """
+        Ask the recorder for one sample at stop index; return (event, detail).
+
+        event is RECORDED with the WAV file's path, or FAILED with the reason.
+        RecordSample's result carries only the Sample, so when the recorder
+        aborts, the reason is in the recorder's log, not here.
+        """
+        goal = RecordSample.Goal()
+        goal.stop_index = index
+        goal.duration_s = float(self._param('record_s'))
+        sent = self._record.send_goal_async(goal)
+        if not self._wait(sent, 10.0) or not sent.result().accepted:
+            return SurveyEvent.FAILED, 'recording failed: the recorder rejected the goal'
+        handle = sent.result()
+        result = handle.get_result_async()
+        if not self._wait(result, self._param('record_timeout_s')):
+            self._wait(handle.cancel_goal_async(), 10.0)
+            limit = self._param('record_timeout_s')
+            return SurveyEvent.FAILED, f'recording failed: no result within {limit:g} s'
+        status = result.result().status
+        if status != GoalStatus.STATUS_SUCCEEDED:
+            name = STATUS_NAMES.get(status, f'STATUS_{status}')
+            return SurveyEvent.FAILED, (f"recording failed: {name} (the recorder's log "
+                                        'says why)')
+        return SurveyEvent.RECORDED, result.result().result.sample.wav_path
 
     def run(self):
         """Run the whole survey; return the process exit code."""
@@ -171,9 +200,16 @@ class SurveyNode(Node):
             self._publish(SurveyEvent.FINISHED, stop_count=count,
                           detail='Nav2 never became active, or no map arrived')
             return 1
+        recording = self._param('record_s') > 0
+        if recording:
+            self.get_logger().info('waiting for the recorder (bird_nose/record_sample)')
+            if not self._record.wait_for_server(timeout_sec=self._param('recorder_timeout_s')):
+                self._publish(SurveyEvent.FINISHED, stop_count=count,
+                              detail='the recorder action server never appeared')
+                return 1
 
         self._publish(SurveyEvent.STARTED, stop_count=count)
-        reached = 0
+        reached = recorded = 0
         for index, (x, y, yaw) in enumerate(stops):
             pose = Pose()
             pose.position.x, pose.position.y = x, y
@@ -190,11 +226,14 @@ class SurveyNode(Node):
             reached += 1
             self._publish(SurveyEvent.ARRIVED, index, count, pose,
                           f'attempts: {history}' if len(attempts) > 1 else '')
-            dwell = self._param('dwell_s')
-            self._dwell(dwell)
-            self._publish(SurveyEvent.RECORDED, index, count, pose, f'waited {dwell:g} s')
+            if recording:
+                event, detail = self._record_sample(index)
+            else:
+                event, detail = SurveyEvent.RECORDED, 'record_s is 0: nothing recorded'
+            recorded += event == SurveyEvent.RECORDED and recording
+            self._publish(event, index, count, pose, detail)
         self._publish(SurveyEvent.FINISHED, stop_count=count,
-                      detail=f'{reached} of {count} stops reached')
+                      detail=f'{reached} of {count} stops reached, {recorded} samples recorded')
         # Give the last events a second to reach subscribers before exiting.
         flush_until = time.monotonic() + 1.0
         while rclpy.ok() and time.monotonic() < flush_until:

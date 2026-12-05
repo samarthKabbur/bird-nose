@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>bird_nose_audio</name>
+  <version>0.0.1</version>
+  <description>Bird Nose audio: the simulated microphone array (sim_mic_array) and the recorder that turns the audio stream into one multichannel WAV file per survey stop.</description>
+  <maintainer email="samarthKabbur@users.noreply.github.com">Samarth Kabbur</maintainer>
+  <license>TODO</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>bird_nose_interfaces</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>tf2_ros_py</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <!-- Only to resample a recorded clip whose rate differs from the array's. -->
+  <exec_depend>python3-scipy</exec_depend>
+  <!-- Simulation only (sim_mic_array): the scenario loader, and gz-transport's
+       Python bindings for Gazebo's ground-truth poses. The recorder needs
+       neither. -->
+  <exec_depend>bird_nose_evaluation</exec_depend>
+  <exec_depend>gz_transport_vendor</exec_depend>
+  <exec_depend>gz_msgs_vendor</exec_depend>
+
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-numpy</test_depend>
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>python3-scipy</test_depend>
+  <test_depend>python3-yaml</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
